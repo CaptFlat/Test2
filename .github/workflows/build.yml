@@ -26,13 +26,16 @@ jobs:
           path: classic-db
 
       - name: Install Boost
+        id: install-boost
         uses: MarkusJx/install-boost@v2.6.0
         with:
-          boost_version: 1.85.0
-          platform_version: 143
+          boost_version: 1.89.0
+          platform_version: 2022
           toolset: msvc
 
       - name: Configure CMake
+        env:
+          BOOST_ROOT: ${{ steps.install-boost.outputs.BOOST_ROOT }}
         run: |
           mkdir build
           cd build

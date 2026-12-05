@@ -52,10 +52,10 @@ jobs:
 
       - name: Package Configs and SQLs
         run: |
-          mkdir release/sql_bots
-          Copy-Item -Path "mangos/src/modules/Bots/sql/*" -Destination "release/sql_bots" -Recurse
-          Copy-Item -Path "mangos/src/modules/Bots/playerbot/aiplayerbot_vanilla.conf.dist" -Destination "release/"
-          Copy-Item -Path "classic-db" -Destination "release/classic-db" -Recurse
+          New-Item -ItemType Directory -Force -Path "release/sql_bots" | Out-Null
+          Copy-Item -Path "mangos/src/modules/Bots/sql/*" -Destination "release/sql_bots" -Recurse -Force
+          Get-ChildItem -Path "mangos/src/modules/Bots" -Filter "*aiplayerbot*.conf*" -Recurse | Copy-Item -Destination "release/" -Force
+          Copy-Item -Path "classic-db" -Destination "release/classic-db" -Recurse -Force
 
       - name: Upload Server Binaries
         uses: actions/upload-artifact@v4

@@ -1,1 +1,54 @@
+name: Build CMaNGOS Classic with Playerbots
 
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout mangos-classic
+        uses: actions/checkout@v4
+        with:
+          repository: cmangos/mangos-classic
+          path: mangos
+
+      - name: Checkout playerbots module
+        uses: actions/checkout@v4
+        with:
+          repository: cmangos/playerbots
+          path: mangos/src/modules/Bots
+
+      - name: Checkout classic-db
+        uses: actions/checkout@v4
+        with:
+          repository: cmangos/classic-db
+          path: classic-db
+
+      - name: Configure CMake
+        run: |
+          mkdir build
+          cd build
+          cmake ../mangos -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_INSTALL_PREFIX="$PWD/../release" `
+            -DBUILD_PLAYERBOTS=ON `
+            -DBUILD_EXTRACTORS=ON `
+            -DBUILD_AHBOT=ON `
+            -DPCH=ON
+
+      - name: Build and Install
+        run: |
+          cmake --build build --config Release --target INSTALL -- /m
+
+      - name: Package Configs and SQLs
+        run: |
+          mkdir release/sql_bots
+          Copy-Item -Path "mangos/src/modules/Bots/sql/*" -Destination "release/sql_bots" -Recurse
+          Copy-Item -Path "mangos/src/modules/Bots/playerbot/aiplayerbot_vanilla.conf.dist" -Destination "release/"
+          Copy-Item -Path "classic-db" -Destination "release/classic-db" -Recurse
+
+      - name: Upload Server Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: cmangos-classic-playerbots-win64
+          path: release/

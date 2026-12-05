@@ -5,7 +5,7 @@ on:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Checkout mangos-classic
         uses: actions/checkout@v4
@@ -24,6 +24,13 @@ jobs:
         with:
           repository: cmangos/classic-db
           path: classic-db
+
+      - name: Install Boost
+        uses: MarkusJx/install-boost@v2.6.0
+        with:
+          boost_version: 1.85.0
+          platform_version: 143
+          toolset: msvc
 
       - name: Configure CMake
         run: |

@@ -73,7 +73,11 @@ jobs:
                   echo "Already applied: $p"
                 else
                   echo "Applying with fuzz: $p"
-                  patch -p1 --fuzz=3 --ignore-whitespace < "$p"
+                  if ! patch -p1 --fuzz=3 --ignore-whitespace < "$p"; then
+                    echo "=== REJECT FILE CONTENTS ==="
+                    find . -name "*.rej" -exec head -n 100 {} +
+                    exit 1
+                  fi
                 fi
               done
             done

@@ -145,6 +145,7 @@ jobs:
         shell: msys2 {0}
         working-directory: azerothcore/modules/mod-era-talents
         run: |
+          sed -i 's/libstorm\.a/libStormLib.a/g' client-patch/build-mpqpack.sh
           7z x -y -o/tmp/ip_v ../mod-individual-progression/optional/patch-V.7z
           BASE_MPQ=$(find /tmp/ip_v -type f -iname 'patch-V.mpq' | head -1)
           chmod +x client-patch/*.sh

@@ -169,12 +169,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           if (-not (Test-Path 'C:\tools\mysql\current\lib\mysqlclient.lib')) {
-            $mysqlZip = Join-Path $env:RUNNER_TEMP 'mysql.zip'
-            Invoke-WebRequest -Uri 'https://mysql.com' -OutFile $mysqlZip -UserAgent 'Mozilla/5.0'
-            New-Item -ItemType Directory -Force -Path 'C:\tools\mysql' | Out-Null
-            Expand-Archive -Path $mysqlZip -DestinationPath 'C:\tools\mysql' -Force
-            if (Test-Path 'C:\tools\mysql\current') { Remove-Item -Recurse -Force 'C:\tools\mysql\current' }
-            Rename-Item 'C:\tools\mysql\mysql-8.4.9-winx64' 'C:\tools\mysql\current'
+            choco install mysql -y --no-progress
           }
 
           $opensslRoot = @($env:OPENSSL_ROOT_DIR, 'C:\Program Files\OpenSSL', 'C:\Program Files\OpenSSL-Win64') |

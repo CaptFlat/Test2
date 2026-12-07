@@ -1,10 +1,7 @@
 name: Build AC Playerbots IP Era (Fresh)
 
 on:
-  workflow_dispatch:
-
-env:
-  BOOST_ROOT: C:\local\boost_1_87_0
+  workflow_dispatch:  
 
 jobs:
   build-windows:
@@ -152,28 +149,25 @@ jobs:
           chmod +x client-patch/*.sh
           ./client-patch/build-client-patch.sh --mode native --base "$BASE_MPQ"
 
-      - name: Cache Boost & MySQL
+      - name: Install Boost
+        id: install-boost
+        uses: MarkusJx/install-boost@v2.6.0
+        with:
+          boost_version: 1.87.0
+          platform_version: 2022
+          toolset: msvc
+
+      - name: Cache MySQL
         uses: actions/cache@v4
         with:
-          path: |
-            C:\local\boost_1_87_0
-            C:\tools\mysql\current
-          key: ac-winbuild-deps:boost-1.87.0:mysql-8.4.9
+          path: C:\tools\mysql\current
+          key: ac-winbuild-deps:mysql-8.4.9
 
-      - name: Configure Dependencies (Boost, MySQL, OpenSSL)
+      - name: Configure Dependencies (MySQL & OpenSSL)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
-          # --- Boost 1.87.0 ---
-          if (-not (Test-Path 'C:\local\boost_1_87_0\boost')) {
-            $boostExe = Join-Path $env:RUNNER_TEMP 'boost.exe'
-            Invoke-WebRequest -Uri 'https://sourceforge.net' -OutFile $boostExe
-            $boostProc = Start-Process -FilePath $boostExe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\local\boost_1_87_0' -Wait -PassThru
-            if ($boostProc.ExitCode -ne 0) { throw "Boost installer failed with exit code $($boostProc.ExitCode)." }
-          }
-
-          # --- MySQL 8.4 Client Libs ---
           if (-not (Test-Path 'C:\tools\mysql\current\lib\mysqlclient.lib')) {
             $mysqlZip = Join-Path $env:RUNNER_TEMP 'mysql.zip'
             Invoke-WebRequest -Uri 'https://mysql.com' -OutFile $mysqlZip -UserAgent 'Mozilla/5.0'
@@ -183,7 +177,6 @@ jobs:
             Rename-Item 'C:\tools\mysql\mysql-8.4.9-winx64' 'C:\tools\mysql\current'
           }
 
-          # --- OpenSSL from Runner ---
           $opensslRoot = @($env:OPENSSL_ROOT_DIR, 'C:\Program Files\OpenSSL', 'C:\Program Files\OpenSSL-Win64') |
             Where-Object { $_ -and (Test-Path (Join-Path $_ 'include\openssl\opensslv.h')) } |
             Select-Object -First 1
@@ -192,6 +185,8 @@ jobs:
 
       - name: Configure CMake
         shell: pwsh
+        env:
+          BOOST_ROOT: ${{ steps.install-boost.outputs.BOOST_ROOT }}
         run: |
           New-Item -ItemType Directory -Force -Path "build" | Out-Null
           cd build

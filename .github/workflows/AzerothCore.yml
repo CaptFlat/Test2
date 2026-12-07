@@ -17,26 +17,26 @@ jobs:
           ref: Playerbot
           path: azerothcore
 
+      - name: Checkout AzerothCore (Playerbot Fork)
+        uses: actions/checkout@v4
+        with:
+          repository: mod-playerbots/azerothcore-wotlk
+          ref: 413bea61
+          path: azerothcore
+
       - name: Checkout mod-playerbots
         uses: actions/checkout@v4
         with:
           repository: mod-playerbots/mod-playerbots
-          ref: master
+          ref: b949b50
           path: azerothcore/modules/mod-playerbots
 
       - name: Checkout mod-individual-progression
         uses: actions/checkout@v4
         with:
           repository: ZhengPeiRu21/mod-individual-progression
-          ref: master
+          ref: 977e200
           path: azerothcore/modules/mod-individual-progression
-
-      - name: Checkout mod-era-talents (1.12 / TBC Spells & Talents)
-        uses: actions/checkout@v4
-        with:
-          repository: lathcf/azerothcore-mod-era-talents
-          ref: main
-          path: azerothcore/modules/mod-era-talents
 
       - name: Apply Era Talents Patches
         shell: bash

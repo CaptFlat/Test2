@@ -133,13 +133,13 @@ jobs:
           install: >-
             git
             make
+            p7zip
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-zlib
             mingw-w64-x86_64-bzip2
             mingw-w64-x86_64-python
             mingw-w64-x86_64-python-yaml
-            mingw-w64-x86_64-7zip
 
       - name: Build patch-V.mpq
         shell: msys2 {0}

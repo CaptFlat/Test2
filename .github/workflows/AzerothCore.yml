@@ -145,8 +145,13 @@ jobs:
         shell: msys2 {0}
         working-directory: azerothcore/modules/mod-era-talents
         run: |
-          chmod +x client-patch/build-client-patch.sh
-          ./client-patch/build-client-patch.sh
+          echo "=== build-client-patch.sh ==="
+          cat client-patch/build-client-patch.sh
+          echo "=== Dockerfile ==="
+          cat client-patch/Dockerfile || true
+          echo "=== Files in client-patch ==="
+          ls -la client-patch
+          exit 1
 
       - name: Cache Boost & MySQL
         uses: actions/cache@v4

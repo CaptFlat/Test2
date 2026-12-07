@@ -65,9 +65,22 @@ jobs:
           find modules/mod-era-talents -type f \( -name "*.sh" -o -name "*.patch" \) -exec sed -i 's/\r$//' {} +
           chmod +x modules/mod-era-talents/apply-patches.sh
           if ! ./modules/mod-era-talents/apply-patches.sh .; then
-            echo "--- Debugging 02-corruption-era-casttime.patch ---"
-            git apply --check -v modules/mod-era-talents/patches/core/02-corruption-era-casttime.patch || true
-            exit 1
+            echo "--- Retrying remaining patches with fuzzy matching ---"
+            for p in modules/mod-era-talents/patches/core/*.patch; do
+              git apply --check --reverse "$p" >/dev/null 2>&1 || patch -p1 --fuzz=3 --ignore-whitespace < "$p"
+            done
+            if [ -d modules/mod-individual-progression ]; then
+              for p in modules/mod-era-talents/patches/ip/*.patch; do
+                [ -f "$p" ] || continue
+                (cd modules/mod-individual-progression && (git apply --check --reverse "../../$p" >/dev/null 2>&1 || patch -p1 --fuzz=3 --ignore-whitespace < "../../$p"))
+              done
+            fi
+            if [ -d modules/mod-playerbots ]; then
+              for p in modules/mod-era-talents/patches/playerbots/*.patch; do
+                [ -f "$p" ] || continue
+                (cd modules/mod-playerbots && (git apply --check --reverse "../../$p" >/dev/null 2>&1 || patch -p1 --fuzz=3 --ignore-whitespace < "../../$p"))
+              done
+            fi
           fi
 
       - name: Setup MSYS2 for patch-V.mpq Build

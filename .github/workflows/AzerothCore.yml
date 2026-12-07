@@ -10,7 +10,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-     - name: Checkout AzerothCore (Playerbot Fork)
+      - name: Checkout AzerothCore (Playerbot Fork)
         uses: actions/checkout@v4
         with:
           repository: mod-playerbots/azerothcore-wotlk

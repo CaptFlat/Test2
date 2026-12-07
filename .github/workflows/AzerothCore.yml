@@ -43,7 +43,7 @@ jobs:
         working-directory: azerothcore
         run: |
           chmod +x modules/mod-era-talents/apply-patches.sh
-          ./modules/mod-era-talents/apply-patches.sh
+          ./modules/mod-era-talents/apply-patches.sh .
 
       - name: Setup MSYS2 for patch-V.mpq Build
         uses: msys2/setup-msys2@v2

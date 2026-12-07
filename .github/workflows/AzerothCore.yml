@@ -145,13 +145,10 @@ jobs:
         shell: msys2 {0}
         working-directory: azerothcore/modules/mod-era-talents
         run: |
-          echo "=== build-client-patch.sh ==="
-          cat client-patch/build-client-patch.sh
-          echo "=== Dockerfile ==="
-          cat client-patch/Dockerfile || true
-          echo "=== Files in client-patch ==="
-          ls -la client-patch
-          exit 1
+          7z x -y -o/tmp/ip_v ../mod-individual-progression/optional/patch-V.7z
+          BASE_MPQ=$(find /tmp/ip_v -type f -iname 'patch-V.mpq' | head -1)
+          chmod +x client-patch/*.sh
+          ./client-patch/build-client-patch.sh --mode native --base "$BASE_MPQ"
 
       - name: Cache Boost & MySQL
         uses: actions/cache@v4

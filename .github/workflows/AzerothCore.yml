@@ -73,14 +73,56 @@ jobs:
                   echo "Already applied: $p"
                 else
                   echo "Applying with fuzz: $p"
-                  if ! patch -p1 --fuzz=3 --ignore-whitespace < "$p"; then
-                    echo "=== REJECT FILE CONTENTS ==="
-                    find . -name "*.rej" -exec head -n 100 {} +
-                    exit 1
-                  fi
+                  patch -p1 --fuzz=3 --ignore-whitespace < "$p" || true
                 fi
               done
             done
+          fi
+
+          # Manually apply Hunk #19 to PlayerbotFactory::InitSpecialSpells() if rejected
+          if [ -f modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp.rej ]; then
+            python3 - << 'EOF'
+          import re
+          path = "modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp"
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          pattern = re.compile(
+              r'(void PlayerbotFactory::InitSpecialSpells\(\)\s*\{\s*\n)'
+              r'([\s\S]*?)'
+              r'(\n\s*// to leave DK starting area)',
+              re.MULTILINE
+          )
+
+          def repl(m):
+              header, body, footer = m.group(1), m.group(2), m.group(3)
+              if "LimitGearExpansion" in body:
+                  return m.group(0)
+              indented = "\n".join("    " + line if line.strip() else line for line in body.splitlines())
+              guard = (
+                  "    // mod-era-talents (patch 0020): the config default is Cold Weather Flying 54197\n"
+                  "    // (WotLK, unusable below 77 anyway) — era-gate the config list to the WotLK band.\n"
+                  "    if (!sPlayerbotAIConfig.LimitGearExpansion || bot->GetLevel() > 70)\n"
+                  "    {\n"
+                  f"{indented}\n"
+                  "    }"
+              )
+              return header + guard + footer
+
+          new_text, count = pattern.subn(repl, text, count=1)
+          assert count == 1, "Failed to locate InitSpecialSpells() in PlayerbotFactory.cpp"
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(new_text)
+          print("Successfully applied Hunk #19 to PlayerbotFactory::InitSpecialSpells()")
+          EOF
+            rm -f modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp.rej
+          fi
+
+          # Fail if any other .rej files remain
+          if find . -name "*.rej" | grep -q .; then
+            echo "Unhandled reject files remain:"
+            find . -name "*.rej" -exec head -n 100 {} +
+            exit 1
           fi
 
       - name: Setup MSYS2 for patch-V.mpq Build

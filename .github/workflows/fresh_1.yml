@@ -62,62 +62,50 @@ jobs:
           find modules/mod-era-talents -type f \( -name "*.sh" -o -name "*.patch" \) -exec sed -i 's/\r$//' {} +
           chmod +x modules/mod-era-talents/apply-patches.sh
           if ! ./modules/mod-era-talents/apply-patches.sh .; then
-            echo "--- Retrying remaining patches with fuzzy matching from root ---"
             for dir in core ip playerbots; do
               for p in modules/mod-era-talents/patches/$dir/*.patch; do
                 [ -f "$p" ] || continue
-                if git apply --check --reverse "$p" >/dev/null 2>&1; then
-                  echo "Already applied: $p"
-                else
-                  echo "Applying with fuzz: $p"
+                if ! git apply --check --reverse "$p" >/dev/null 2>&1; then
                   patch -p1 --fuzz=3 --ignore-whitespace < "$p" || true
                 fi
               done
             done
           fi
 
-          # Manually apply Hunk #19 to PlayerbotFactory::InitSpecialSpells() if rejected
           if [ -f modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp.rej ]; then
-            python3 - << 'EOF'
+            python3 -c '
           import re
-          path = "modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp"
-          with open(path, "r", encoding="utf-8") as f:
-              text = f.read()
-
-          pattern = re.compile(
-              r'(void PlayerbotFactory::InitSpecialSpells\(\)\s*\{\s*\n)'
-              r'([\s\S]*?)'
-              r'(\n\s*// to leave DK starting area)',
-              re.MULTILINE
-          )
-
+          p = "modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp"
+          t = open(p, encoding="utf-8").read()
+          pat = re.compile(r"(void PlayerbotFactory::InitSpecialSpells\(\)\s*\{\s*\n)([\s\S]*?)(\n\s*// to leave DK starting area)")
           def repl(m):
-              header, body, footer = m.group(1), m.group(2), m.group(3)
-              if "LimitGearExpansion" in body:
-                  return m.group(0)
-              indented = "\n".join("    " + line if line.strip() else line for line in body.splitlines())
-              guard = (
-                  "    // mod-era-talents (patch 0020): the config default is Cold Weather Flying 54197\n"
-                  "    // (WotLK, unusable below 77 anyway) — era-gate the config list to the WotLK band.\n"
-                  "    if (!sPlayerbotAIConfig.LimitGearExpansion || bot->GetLevel() > 70)\n"
-                  "    {\n"
-                  f"{indented}\n"
-                  "    }"
-              )
-              return header + guard + footer
-
-          new_text, count = pattern.subn(repl, text, count=1)
-          assert count == 1, "Failed to locate InitSpecialSpells() in PlayerbotFactory.cpp"
-          with open(path, "w", encoding="utf-8") as f:
-              f.write(new_text)
-          print("Successfully applied Hunk #19 to PlayerbotFactory::InitSpecialSpells()")
-          EOF
+              h, b, f = m.groups()
+              if "LimitGearExpansion" in b: return m.group(0)
+              ind = "\n".join("    " + l if l.strip() else l for l in b.splitlines())
+              g = "    if (!sPlayerbotAIConfig.LimitGearExpansion || bot->GetLevel() > 70)\n    {\n" + ind + "\n    }"
+              return h + g + f
+          nt, c = pat.subn(repl, t, count=1)
+          assert c == 1
+          open(p, "w", encoding="utf-8").write(nt)
+          '
             rm -f modules/mod-playerbots/src/Bot/Factory/PlayerbotFactory.cpp.rej
           fi
 
-          # Fail if any other .rej files remain
+          python3 -c '
+          import re
+          h = "modules/mod-playerbots/src/PlayerbotAIConfig.h"
+          src = open(h, encoding="utf-8").read()
+          adds = []
+          if "LimitGearExpansion" not in src:
+              adds.append("    bool LimitGearExpansion = false;")
+          if "RandomClassSpecIndex" not in src:
+              adds.append("    std::vector<uint32> RandomClassSpecIndex;")
+          if adds:
+              src = re.sub(r"(class\s+PlayerbotAIConfig\s*\{[\s\S]*?public:\s*\n)", r"\1" + "\n".join(adds) + "\n", src, count=1)
+              open(h, "w", encoding="utf-8").write(src)
+          '
+
           if find . -name "*.rej" | grep -q .; then
-            echo "Unhandled reject files remain:"
             find . -name "*.rej" -exec head -n 100 {} +
             exit 1
           fi

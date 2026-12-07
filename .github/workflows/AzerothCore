@@ -1,0 +1,176 @@
+name: Build AzerothCore Playerbots + IP + Era Talents
+
+on:
+  workflow_dispatch:
+
+env:
+  BOOST_ROOT: C:\local\boost_1_87_0
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout AzerothCore (Playerbot Fork)
+        uses: actions/checkout@v4
+        with:
+          repository: mod-playerbots/azerothcore-wotlk
+          ref: Playerbot
+          path: azerothcore
+
+      - name: Checkout mod-playerbots
+        uses: actions/checkout@v4
+        with:
+          repository: mod-playerbots/mod-playerbots
+          ref: master
+          path: azerothcore/modules/mod-playerbots
+
+      - name: Checkout mod-individual-progression
+        uses: actions/checkout@v4
+        with:
+          repository: ZhengPeiRu21/mod-individual-progression
+          ref: master
+          path: azerothcore/modules/mod-individual-progression
+
+      - name: Checkout mod-era-talents (1.12 / TBC Spells & Talents)
+        uses: actions/checkout@v4
+        with:
+          repository: lathcf/azerothcore-mod-era-talents
+          ref: main
+          path: azerothcore/modules/mod-era-talents
+
+      - name: Apply Era Talents Patches
+        shell: bash
+        working-directory: azerothcore
+        run: |
+          chmod +x modules/mod-era-talents/apply-patches.sh
+          ./modules/mod-era-talents/apply-patches.sh
+
+      - name: Setup MSYS2 for patch-V.mpq Build
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            git
+            make
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-bzip2
+            mingw-w64-x86_64-python
+            mingw-w64-x86_64-python-yaml
+            mingw-w64-x86_64-7zip
+
+      - name: Build patch-V.mpq
+        shell: msys2 {0}
+        working-directory: azerothcore/modules/mod-era-talents
+        run: |
+          chmod +x client-patch/build-client-patch.sh
+          ./client-patch/build-client-patch.sh
+
+      - name: Cache Boost & MySQL
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\local\boost_1_87_0
+            C:\tools\mysql\current
+          key: ac-winbuild-deps:boost-1.87.0:mysql-8.4.9
+
+      - name: Configure Dependencies (Boost, MySQL, OpenSSL)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # --- Boost 1.87.0 ---
+          if (-not (Test-Path 'C:\local\boost_1_87_0\boost')) {
+            $boostExe = Join-Path $env:RUNNER_TEMP 'boost.exe'
+            Invoke-WebRequest -Uri 'https://sourceforge.net' -OutFile $boostExe
+            $boostProc = Start-Process -FilePath $boostExe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\local\boost_1_87_0' -Wait -PassThru
+            if ($boostProc.ExitCode -ne 0) { throw "Boost installer failed with exit code $($boostProc.ExitCode)." }
+          }
+
+          # --- MySQL 8.4 Client Libs ---
+          if (-not (Test-Path 'C:\tools\mysql\current\lib\mysqlclient.lib')) {
+            $mysqlZip = Join-Path $env:RUNNER_TEMP 'mysql.zip'
+            Invoke-WebRequest -Uri 'https://mysql.com' -OutFile $mysqlZip -UserAgent 'Mozilla/5.0'
+            New-Item -ItemType Directory -Force -Path 'C:\tools\mysql' | Out-Null
+            Expand-Archive -Path $mysqlZip -DestinationPath 'C:\tools\mysql' -Force
+            if (Test-Path 'C:\tools\mysql\current') { Remove-Item -Recurse -Force 'C:\tools\mysql\current' }
+            Rename-Item 'C:\tools\mysql\mysql-8.4.9-winx64' 'C:\tools\mysql\current'
+          }
+
+          # --- OpenSSL from Runner ---
+          $opensslRoot = @($env:OPENSSL_ROOT_DIR, 'C:\Program Files\OpenSSL', 'C:\Program Files\OpenSSL-Win64') |
+            Where-Object { $_ -and (Test-Path (Join-Path $_ 'include\openssl\opensslv.h')) } |
+            Select-Object -First 1
+          if (-not $opensslRoot) { throw 'No OpenSSL development install found on the runner.' }
+          "OPENSSL_ROOT_DIR=$opensslRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "build" | Out-Null
+          cd build
+          cmake ../azerothcore -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_INSTALL_PREFIX="$PWD/../release" `
+            -DMYSQL_ADD_INCLUDE_PATH="C:/tools/mysql/current/include" `
+            -DMYSQL_LIBRARY="C:/tools/mysql/current/lib/mysqlclient.lib" `
+            -DREADLINE_INCLUDE_DIR="" `
+            -DTOOLS_BUILD=all `
+            -DSCRIPTS=static `
+            -DMODULES=static `
+            -DWITH_WARNINGS=0
+
+      - name: Build and Install
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target INSTALL -- /m
+
+      - name: Package DLLs, Configs, SQLs, Optional Data, Client Addon & patch-V.mpq
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "release/configs/modules" | Out-Null
+          New-Item -ItemType Directory -Force -Path "release/sql" | Out-Null
+
+          # Copy MySQL & OpenSSL Runtime DLLs
+          Copy-Item -Path "C:\tools\mysql\current\lib\libmysql.dll" -Destination "release/" -Force
+          $opensslBin = Join-Path $env:OPENSSL_ROOT_DIR "bin"
+          Get-ChildItem -Path $opensslBin -Filter "*.dll" | Where-Object { $_.Name -match "libcrypto|libssl|legacy" } | Copy-Item -Destination "release/" -Force
+
+          # Copy Core & Module Config Templates
+          Get-ChildItem -Path "azerothcore/src/server" -Filter "*.conf.dist" -Recurse | Copy-Item -Destination "release/configs/" -Force
+          Get-ChildItem -Path "azerothcore/modules" -Filter "*.conf.dist" -Recurse | Copy-Item -Destination "release/configs/modules/" -Force
+
+          # Copy Core SQL Files
+          if (Test-Path "azerothcore/data/sql") {
+            Copy-Item -Path "azerothcore/data/sql" -Destination "release/sql/core" -Recurse -Force
+          }
+
+          # Copy Module SQL Files
+          $modules = @("mod-playerbots", "mod-individual-progression", "mod-era-talents")
+          foreach ($mod in $modules) {
+            $sqlSource = "azerothcore/modules/$mod/data/sql"
+            if (Test-Path $sqlSource) {
+              Copy-Item -Path $sqlSource -Destination "release/sql/$mod" -Recurse -Force
+            }
+          }
+
+          # Copy Individual Progression Optional DBCs/MPQs
+          if (Test-Path "azerothcore/modules/mod-individual-progression/optional") {
+            Copy-Item -Path "azerothcore/modules/mod-individual-progression/optional" -Destination "release/ip-optional" -Recurse -Force
+          }
+
+          # Copy EraTalents Client Addon
+          if (Test-Path "azerothcore/modules/mod-era-talents/client-addon") {
+            Copy-Item -Path "azerothcore/modules/mod-era-talents/client-addon" -Destination "release/client-addon" -Recurse -Force
+          }
+
+          # Copy Built patch-V.mpq
+          Copy-Item -Path "azerothcore/modules/mod-era-talents/client-patch/out/patch-V.mpq" -Destination "release/patch-V.mpq" -Force
+
+      - name: Upload Server Binaries & Client Patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: azerothcore-playerbots-ip-era-win64
+          path: release/

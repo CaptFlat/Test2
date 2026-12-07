@@ -10,7 +10,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout AzerothCore (Playerbot Fork)
+     - name: Checkout AzerothCore (Playerbot Fork)
         uses: actions/checkout@v4
         with:
           repository: mod-playerbots/azerothcore-wotlk
@@ -45,6 +45,13 @@ jobs:
       - name: Pin mod-individual-progression Commit
         working-directory: azerothcore/modules/mod-individual-progression
         run: git checkout 977e200
+
+      - name: Checkout mod-era-talents (1.12 / TBC Spells & Talents)
+        uses: actions/checkout@v4
+        with:
+          repository: lathcf/azerothcore-mod-era-talents
+          ref: main
+          path: azerothcore/modules/mod-era-talents
 
       - name: Apply Era Talents Patches
         shell: bash

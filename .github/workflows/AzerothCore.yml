@@ -15,28 +15,36 @@ jobs:
         with:
           repository: mod-playerbots/azerothcore-wotlk
           ref: Playerbot
+          fetch-depth: 500
           path: azerothcore
 
-      - name: Checkout AzerothCore (Playerbot Fork)
-        uses: actions/checkout@v4
-        with:
-          repository: mod-playerbots/azerothcore-wotlk
-          ref: 413bea61
-          path: azerothcore
+      - name: Pin AzerothCore Commit
+        working-directory: azerothcore
+        run: git checkout 413bea61
 
       - name: Checkout mod-playerbots
         uses: actions/checkout@v4
         with:
           repository: mod-playerbots/mod-playerbots
-          ref: b949b50
+          ref: master
+          fetch-depth: 500
           path: azerothcore/modules/mod-playerbots
+
+      - name: Pin mod-playerbots Commit
+        working-directory: azerothcore/modules/mod-playerbots
+        run: git checkout b949b50
 
       - name: Checkout mod-individual-progression
         uses: actions/checkout@v4
         with:
           repository: ZhengPeiRu21/mod-individual-progression
-          ref: 977e200
+          ref: master
+          fetch-depth: 500
           path: azerothcore/modules/mod-individual-progression
+
+      - name: Pin mod-individual-progression Commit
+        working-directory: azerothcore/modules/mod-individual-progression
+        run: git checkout 977e200
 
       - name: Apply Era Talents Patches
         shell: bash

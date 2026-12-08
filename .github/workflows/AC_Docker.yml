@@ -55,6 +55,10 @@ jobs:
       - name: Clone Upstream Fork, Modules & Apply Pins/Patches
         run: |
           set -euo pipefail
+          # Wichtig auf Windows: CRLF-Konvertierung deaktivieren, damit alle .patch-Dateien sauber greifen
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
           ROOT="$(pwd)"
           AC_DIR="$ROOT/azerothcore-wotlk"
           PINS_FILE="$ROOT/repo-pins.txt"
@@ -94,6 +98,9 @@ jobs:
             apply_pin "$AC_DIR/modules/$name" "$name"
           done
 
+          # Auch die bereits ausgecheckten lokalen .patch- und .sh-Dateien sicher auf LF stellen
+          find "$ROOT/patches" "$AC_DIR/modules/mod-era-talents" -type f \( -name "*.patch" -o -name "*.sh" \) -exec sed -i 's/\r$//' {} +
+
           echo "==> 3. Applying Tracked Core & Module Patches"
           for patch in "$ROOT/patches"/*.patch; do
             [[ -e "$patch" ]] || continue
@@ -103,7 +110,6 @@ jobs:
 
           if [[ -f "$AC_DIR/modules/mod-era-talents/apply-patches.sh" ]]; then
             echo "==> 4. Applying mod-era-talents patches"
-            chmod +x "$AC_DIR/modules/mod-era-talents/apply-patches.sh"
             bash "$AC_DIR/modules/mod-era-talents/apply-patches.sh" "$AC_DIR"
           fi
 
@@ -138,7 +144,6 @@ jobs:
             if [[ -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" ]]; then
               cp -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" "$DESTSQL/"
             fi
-          fi
 
       - name: Configure & Build with CMake (MSVC x64)
         shell: pwsh

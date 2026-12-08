@@ -19,9 +19,6 @@ jobs:
         shell: bash
 
     steps:
-      - name: Checkout automation repository
-        uses: actions/checkout@v4
-
       - name: Setup MSVC (Visual Studio 2022 x64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -35,34 +32,43 @@ jobs:
           platform_version: 2022
           toolset: msvc
 
-      - name: Install OpenSSL & MySQL
+      - name: Locate Pre-installed OpenSSL & MySQL
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
 
-          # OpenSSL & MySQL ohne starre Patch-Version installieren
-          choco install openssl -y --no-progress
-          choco install mysql -y --no-progress
+          $OpenSslDir = (Get-ChildItem "C:\Program Files\OpenSSL*" -Directory -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $OpenSslDir -and $env:OPENSSL_CONF) {
+            $OpenSslDir = Split-Path (Split-Path $env:OPENSSL_CONF -Parent) -Parent
+          }
+          if (-not $OpenSslDir) {
+            throw "OpenSSL wurde auf dem Runner nicht gefunden!"
+          }
 
-          # MySQL-Installationspfad dynamisch ermitteln
-          $MysqlDir = (Get-ChildItem "C:\tools\mysql" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
-          if (-not $MysqlDir) { $MysqlDir = "C:\Program Files\MySQL\MySQL Server 8.0" }
+          $MysqlHeader = Get-ChildItem "C:\Program Files\MySQL", "C:\tools\mysql" -Filter "mysql.h" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $MysqlHeader) {
+            throw "MySQL Header (mysql.h) wurden auf dem Runner nicht gefunden!"
+          }
+          $MysqlDir = Split-Path (Split-Path $MysqlHeader.FullName -Parent) -Parent
 
           "BOOST_ROOT=${{ steps.install-boost.outputs.BOOST_ROOT }}" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "OPENSSL_ROOT_DIR=C:\Program Files\OpenSSL-Win64" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "OPENSSL_ROOT_DIR=$OpenSslDir" | Out-File -FilePath $env:GITHUB_ENV -Append
           "MYSQL_DIR=$MysqlDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Clone Upstream Fork, Modules & Apply Pins/Patches
+      - name: Clone Automation Repo, Upstream Fork, Modules & Apply Patches
         run: |
           set -euo pipefail
-          # Wichtig auf Windows: CRLF-Konvertierung deaktivieren, damit alle .patch-Dateien sauber greifen
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-          ROOT="$(pwd)"
-          AC_DIR="$ROOT/azerothcore-wotlk"
-          PINS_FILE="$ROOT/repo-pins.txt"
           GH="https://github.com"
+          BASE="$(pwd)"
+          ROOT="$BASE/overlay-repo"
+          AC_DIR="$BASE/azerothcore-wotlk"
+
+          echo "==> 0. Cloning lathcf/azerothcore-playerbots-docker-automated"
+          git clone "${GH}/lathcf/azerothcore-playerbots-docker-automated.git" "$ROOT"
+          PINS_FILE="$ROOT/repo-pins.txt"
 
           pin_for () {
             [[ -f "$PINS_FILE" ]] || return 0
@@ -98,8 +104,10 @@ jobs:
             apply_pin "$AC_DIR/modules/$name" "$name"
           done
 
-          # Auch die bereits ausgecheckten lokalen .patch- und .sh-Dateien sicher auf LF stellen
-          find "$ROOT/patches" "$AC_DIR/modules/mod-era-talents" -type f \( -name "*.patch" -o -name "*.sh" \) -exec sed -i 's/\r$//' {} +
+          # Alle .patch- und .sh-Dateien sicher auf LF stellen
+          for d in "$ROOT/patches" "$AC_DIR/modules/mod-era-talents"; do
+            [[ -d "$d" ]] && find "$d" -type f \( -name "*.patch" -o -name "*.sh" \) -exec sed -i 's/\r$//' {} +
+          done
 
           echo "==> 3. Applying Tracked Core & Module Patches"
           for patch in "$ROOT/patches"/*.patch; do
@@ -144,15 +152,16 @@ jobs:
             if [[ -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" ]]; then
               cp -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" "$DESTSQL/"
             fi
+          fi
 
       - name: Configure & Build with CMake (MSVC x64)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $Root = (Get-Location).Path
-          $AcDir = "$Root\azerothcore-wotlk"
+          $Base = (Get-Location).Path
+          $AcDir = "$Base\azerothcore-wotlk"
           $BuildDir = "$AcDir\build"
-          $InstallDir = "$Root\dist\Server"
+          $InstallDir = "$Base\dist\Server"
 
           New-Item -ItemType Directory -Force -Path $BuildDir, $InstallDir | Out-Null
 
@@ -180,8 +189,8 @@ jobs:
           $InstallDir = "$Root\dist\Server"
 
           # 1. Benötigte OpenSSL & MySQL DLLs neben worldserver.exe / authserver.exe kopieren
-          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libcrypto-3-x64.dll" -Destination $InstallDir -Force
-          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-3-x64.dll" -Destination $InstallDir -Force
+          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libcrypto-*.dll" -Destination $InstallDir -Force
+          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-*.dll" -Destination $InstallDir -Force
           Copy-Item "$env:MYSQL_DIR\lib\libmysql.dll" -Destination $InstallDir -Force
 
           # 2. Kompletten SQL-Baum (Core + alle Module) mitliefern

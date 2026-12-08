@@ -1,0 +1,83 @@
+name: Build Client patch-V.mpq & Addons
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-client-patch:
+    name: Build Client patch-V.mpq & Addons (Ubuntu)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install required CLI tools (p7zip, zip)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full zip curl jq
+
+      - name: Clone Repositories & Apply Pins
+        run: |
+          set -euo pipefail
+          GH="https://github.com"
+
+          git clone "${GH}/lathcf/azerothcore-playerbots-docker-automated.git" overlay-repo
+          PINS_FILE="$(pwd)/overlay-repo/repo-pins.txt"
+
+          pin_for () {
+            [[ -f "$PINS_FILE" ]] || return 0
+            awk -v r="$1" '!/^[[:space:]]*#/ && NF>=2 && $1==r {print $2; exit}' "$PINS_FILE"
+          }
+
+          apply_pin () {
+            local dir="$1" name="$2" pin
+            pin="$(pin_for "$name")"
+            [[ -n "$pin" && -d "$dir/.git" ]] || return 0
+            echo "==> Pinning $name to $pin"
+            git -C "$dir" fetch --depth 1 origin "$pin"
+            git -C "$dir" reset --hard "$pin"
+          }
+
+          mkdir -p overlay-repo/azerothcore-wotlk/modules
+
+          git clone "${GH}/ZhengPeiRu21/mod-individual-progression.git" overlay-repo/azerothcore-wotlk/modules/mod-individual-progression
+          apply_pin overlay-repo/azerothcore-wotlk/modules/mod-individual-progression "mod-individual-progression"
+
+          git clone "${GH}/lathcf/azerothcore-mod-era-talents.git" overlay-repo/azerothcore-wotlk/modules/mod-era-talents
+          apply_pin overlay-repo/azerothcore-wotlk/modules/mod-era-talents "mod-era-talents"
+
+      - name: Run fetch-client-addons.sh (builds merged patch-V.mpq & AddOns)
+        run: |
+          set -euo pipefail
+          cd overlay-repo
+          chmod +x ./fetch-client-addons.sh
+          ./fetch-client-addons.sh
+
+      - name: Package & Verify Output
+        run: |
+          set -euo pipefail
+          mkdir -p client-release
+
+          # 1. Fertig gemergte patch-V.mpq (Individual Progression + Era Talents)
+          if [[ -f "overlay-repo/client-addons/patch-V.mpq" ]]; then
+            cp -f "overlay-repo/client-addons/patch-V.mpq" "client-release/patch-V.mpq"
+          elif [[ -f "overlay-repo/azerothcore-wotlk/modules/mod-era-talents/client-patch/patch-V.mpq" ]]; then
+            cp -f "overlay-repo/azerothcore-wotlk/modules/mod-era-talents/client-patch/patch-V.mpq" "client-release/patch-V.mpq"
+          else
+            echo "ERROR: patch-V.mpq wurde nicht gefunden!"
+            exit 1
+          fi
+
+          # 2. Alle Client-Addons (AddOns-Ordner / client-addons.zip)
+          if [[ -f "overlay-repo/client-dist/client-addons.zip" ]]; then
+            cp -f "overlay-repo/client-dist/client-addons.zip" "client-release/client-addons.zip"
+          elif [[ -d "overlay-repo/client-addons/AddOns" ]]; then
+            (cd overlay-repo/client-addons && zip -r ../../client-release/client-addons.zip AddOns)
+          fi
+
+          ls -lh client-release/
+
+      - name: Upload Client Patch & Addons Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WoW-335a-Client-Patch-V-And-Addons
+          path: client-release/
+          retention-days: 14

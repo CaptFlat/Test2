@@ -1,10 +1,6 @@
 name: Build Native Windows Server (windows-2022)
 
-on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+on:  
   workflow_dispatch:
 
 env:

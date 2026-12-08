@@ -9,9 +9,6 @@ on:
 
 env:
   BUILD_TYPE: RelWithDebInfo
-  BOOST_VERSION: "1.83.0"
-  OPENSSL_VERSION: "3.1.4"
-  MYSQL_VERSION: "8.0.35"
 
 jobs:
   build-windows:
@@ -30,33 +27,30 @@ jobs:
         with:
           arch: x64
 
-      - name: Cache & Install Dependencies (Boost, OpenSSL, MySQL)
-        id: deps
+      - name: Install Boost
+        id: install-boost
+        uses: MarkusJx/install-boost@v2.6.0
+        with:
+          boost_version: 1.89.0
+          platform_version: 2022
+          toolset: msvc
+
+      - name: Install OpenSSL & MySQL
         shell: pwsh
         run: |
-          $DepsDir = "C:\ac-deps"
-          New-Item -ItemType Directory -Force -Path $DepsDir | Out-Null
+          $ErrorActionPreference = "Stop"
 
-          # 1. OpenSSL (via Chocolatey)
-          choco install openssl --version=3.1.4 -y --no-progress
+          # OpenSSL & MySQL ohne starre Patch-Version installieren
+          choco install openssl -y --no-progress
+          choco install mysql -y --no-progress
 
-          # 2. MySQL Server & C++ Client Libraries (via Chocolatey)
-          choco install mysql --version=8.0.35 -y --no-progress
+          # MySQL-Installationspfad dynamisch ermitteln
+          $MysqlDir = (Get-ChildItem "C:\tools\mysql" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          if (-not $MysqlDir) { $MysqlDir = "C:\Program Files\MySQL\MySQL Server 8.0" }
 
-          # 3. Boost Prebuilt Binaries (MSVC 14.3 / VS 2022)
-          $BoostDir = "$DepsDir\boost_1_83_0"
-          if (-not (Test-Path $BoostDir)) {
-            Write-Host "Downloading Boost 1.83.0 for MSVC 14.3..."
-            $BoostUrl = "https://sourceforge.net"
-            Invoke-WebRequest -Uri $BoostUrl -OutFile "$DepsDir\boost.exe" -UserAgent "Mozilla/5.0"
-            Start-Process -FilePath "$DepsDir\boost.exe" -ArgumentList "/VERYSILENT", "/NORESTART", "/DIR=$BoostDir" -Wait
-            Remove-Item "$DepsDir\boost.exe" -Force
-          }
-
-          # Pfade für nachfolgende Schritte setzen
-          "BOOST_ROOT=$BoostDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "BOOST_ROOT=${{ steps.install-boost.outputs.BOOST_ROOT }}" | Out-File -FilePath $env:GITHUB_ENV -Append
           "OPENSSL_ROOT_DIR=C:\Program Files\OpenSSL-Win64" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "MYSQL_DIR=C:\tools\mysql\current" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MYSQL_DIR=$MysqlDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Clone Upstream Fork, Modules & Apply Pins/Patches
         run: |
@@ -144,6 +138,7 @@ jobs:
               cp -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" "$DESTSQL/"
             fi
           fi
+
       - name: Configure & Build with CMake (MSVC x64)
         shell: pwsh
         run: |

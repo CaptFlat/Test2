@@ -58,6 +58,7 @@ jobs:
           ROOT="$(pwd)"
           AC_DIR="$ROOT/azerothcore-wotlk"
           PINS_FILE="$ROOT/repo-pins.txt"
+          GH="https://github.com"
 
           pin_for () {
             [[ -f "$PINS_FILE" ]] || return 0
@@ -75,21 +76,21 @@ jobs:
           }
 
           echo "==> 1. Cloning AzerothCore Playerbots Fork"
-          git clone --branch=Playerbot https://github.com "$AC_DIR"
+          git clone --branch=Playerbot "${GH}/mod-playerbots/azerothcore-wotlk.git" "$AC_DIR"
           apply_pin "$AC_DIR" "azerothcore-wotlk"
 
           echo "==> 2. Cloning External Modules"
           MODULES=(
-            "mod-playerbots|https://github.com"
-            "mod-junk-to-gold|https://github.com"
-            "mod-multibot-bridge|https://github.com"
-            "mod-individual-progression|https://github.com"
-            "mod-era-talents|https://github.com"
+            "mod-playerbots|mod-playerbots/mod-playerbots.git"
+            "mod-junk-to-gold|noisiver/mod-junk-to-gold.git"
+            "mod-multibot-bridge|Wishmaster117/mod-multibot-bridge.git"
+            "mod-individual-progression|ZhengPeiRu21/mod-individual-progression.git"
+            "mod-era-talents|lathcf/azerothcore-mod-era-talents.git"
           )
 
           for entry in "${MODULES[@]}"; do
-            name="${entry%%|*}"; url="${entry#*|}"
-            git clone "$url" "$AC_DIR/modules/$name"
+            name="${entry%%|*}"; repo="${entry#*|}"
+            git clone "${GH}/${repo}" "$AC_DIR/modules/$name"
             apply_pin "$AC_DIR/modules/$name" "$name"
           done
 

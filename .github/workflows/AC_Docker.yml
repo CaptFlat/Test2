@@ -165,6 +165,9 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path $BuildDir, $InstallDir | Out-Null
 
+          # Behebt sowohl die Boost-Meldung als auch den cpp-httplib Windows-10-Check sauber
+          $env:CL = "/D_WIN32_WINNT=0x0A00"
+
           cmake -S $AcDir -B $BuildDir `
             -G "Visual Studio 17 2022" -A x64 `
             -DCMAKE_INSTALL_PREFIX="$InstallDir" `

@@ -153,7 +153,34 @@ jobs:
               cp -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" "$DESTSQL/"
             fi
           fi
+      - name: Fix Windows Macro Collision in BWLHelpers.cpp
+        shell: pwsh
+        run: |
+          $File = "$env:GITHUB_WORKSPACE\azerothcore-wotlk\modules\mod-playerbots\src\Ai\Raid\BWL\BWLHelpers.cpp"
+          if (Test-Path $File) {
+            $Lines = Get-Content $File
+            Write-Host "==> Lines 760-780 of patched BWLHelpers.cpp:"
+            $Lines[759..([Math]::Min(779, $Lines.Count - 1))] | ForEach-Object { Write-Host $_ }
 
+            $UndefBlock = @"
+          #ifdef near
+          #undef near
+          #endif
+          #ifdef far
+          #undef far
+          #endif
+          #ifdef small
+          #undef small
+          #endif
+          #ifdef interface
+          #undef interface
+          #endif
+          "@
+            $Content = Get-Content $File -Raw
+            $Content = $Content -replace '(namespace BlackwingLairHelpers)', "$UndefBlock`r`n`$1"
+            Set-Content -Path $File -Value $Content -Encoding UTF8
+          }
+          
       - name: Configure & Build with CMake (MSVC x64)
         shell: pwsh
         run: |
@@ -223,7 +250,7 @@ jobs:
           }
 
           # 4. Modul-Konfigurationsdateien (.conf.dist -> .conf) instanziieren
-          $EtcDir = "$InstallDir\etc"
+          $EtcDir = "$InstallDir\configs"
           $ModEtcDir = "$EtcDir\modules"
           New-Item -ItemType Directory -Force -Path $ModEtcDir | Out-Null
 

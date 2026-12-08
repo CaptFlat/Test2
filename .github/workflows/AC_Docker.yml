@@ -1,0 +1,267 @@
+name: Build Native Windows Server (windows-2022)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  BUILD_TYPE: RelWithDebInfo
+  BOOST_VERSION: "1.83.0"
+  OPENSSL_VERSION: "3.1.4"
+  MYSQL_VERSION: "8.0.35"
+
+jobs:
+  build-windows:
+    name: Build AzerothCore + Playerbots (Windows x64)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout automation repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC (Visual Studio 2022 x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache & Install Dependencies (Boost, OpenSSL, MySQL)
+        id: deps
+        shell: pwsh
+        run: |
+          $DepsDir = "C:\ac-deps"
+          New-Item -ItemType Directory -Force -Path $DepsDir | Out-Null
+
+          # 1. OpenSSL (via Chocolatey)
+          choco install openssl --version=3.1.4 -y --no-progress
+
+          # 2. MySQL Server & C++ Client Libraries (via Chocolatey)
+          choco install mysql --version=8.0.35 -y --no-progress
+
+          # 3. Boost Prebuilt Binaries (MSVC 14.3 / VS 2022)
+          $BoostDir = "$DepsDir\boost_1_83_0"
+          if (-not (Test-Path $BoostDir)) {
+            Write-Host "Downloading Boost 1.83.0 for MSVC 14.3..."
+            $BoostUrl = "https://sourceforge.net"
+            Invoke-WebRequest -Uri $BoostUrl -OutFile "$DepsDir\boost.exe" -UserAgent "Mozilla/5.0"
+            Start-Process -FilePath "$DepsDir\boost.exe" -ArgumentList "/VERYSILENT", "/NORESTART", "/DIR=$BoostDir" -Wait
+            Remove-Item "$DepsDir\boost.exe" -Force
+          }
+
+          # Pfade für nachfolgende Schritte setzen
+          "BOOST_ROOT=$BoostDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "OPENSSL_ROOT_DIR=C:\Program Files\OpenSSL-Win64" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MYSQL_DIR=C:\tools\mysql\current" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Clone Upstream Fork, Modules & Apply Pins/Patches
+        run: |
+          set -euo pipefail
+          ROOT="$(pwd)"
+          AC_DIR="$ROOT/azerothcore-wotlk"
+          PINS_FILE="$ROOT/repo-pins.txt"
+
+          pin_for () {
+            [[ -f "$PINS_FILE" ]] || return 0
+            awk -v r="$1" '!/^[[:space:]]*#/ && NF>=2 && $1==r {print $2; exit}' "$PINS_FILE"
+          }
+
+          apply_pin () {
+            local dir="$1" name="$2" pin
+            pin="$(pin_for "$name")"
+            [[ -n "$pin" && -d "$dir/.git" ]] || return 0
+            echo "==> Pinning $name to $pin"
+            git -C "$dir" fetch --depth 1 origin "$pin"
+            git -C "$dir" reset --hard "$pin"
+            git -C "$dir" clean -fd -- src/ 2>/dev/null || true
+          }
+
+          echo "==> 1. Cloning AzerothCore Playerbots Fork"
+          git clone --branch=Playerbot https://github.com "$AC_DIR"
+          apply_pin "$AC_DIR" "azerothcore-wotlk"
+
+          echo "==> 2. Cloning External Modules"
+          MODULES=(
+            "mod-playerbots|https://github.com"
+            "mod-junk-to-gold|https://github.com"
+            "mod-multibot-bridge|https://github.com"
+            "mod-individual-progression|https://github.com"
+            "mod-era-talents|https://github.com"
+          )
+
+          for entry in "${MODULES[@]}"; do
+            name="${entry%%|*}"; url="${entry#*|}"
+            git clone "$url" "$AC_DIR/modules/$name"
+            apply_pin "$AC_DIR/modules/$name" "$name"
+          done
+
+          echo "==> 3. Applying Tracked Core & Module Patches"
+          for patch in "$ROOT/patches"/*.patch; do
+            [[ -e "$patch" ]] || continue
+            echo "    Applying $(basename "$patch")..."
+            git -C "$AC_DIR" apply "$patch"
+          done
+
+          if [[ -f "$AC_DIR/modules/mod-era-talents/apply-patches.sh" ]]; then
+            echo "==> 4. Applying mod-era-talents patches"
+            chmod +x "$AC_DIR/modules/mod-era-talents/apply-patches.sh"
+            bash "$AC_DIR/modules/mod-era-talents/apply-patches.sh" "$AC_DIR"
+          fi
+
+          echo "==> 5. Syncing Local Modules"
+          LOCAL_MODULES=(
+            "mod-playerbot-chatter"
+            "mod-raid-roster"
+            "mod-ahbot-price"
+            "mod-wintergrasp-bots"
+            "mod-arena-roster"
+            "mod-battleground-bots"
+            "mod-enchanter-npc"
+            "mod-ah-bot-plus"
+            "mod-console-tools"
+          )
+          for lm in "${LOCAL_MODULES[@]}"; do
+            if [[ -d "$ROOT/modules/$lm" ]]; then
+              echo "    Syncing $lm"
+              rm -rf "$AC_DIR/modules/$lm"
+              cp -a "$ROOT/modules/$lm" "$AC_DIR/modules/$lm"
+            fi
+          done
+
+          echo "==> 6. Applying Default Individual Progression Optional SQL"
+          MODROOT="$AC_DIR/modules/mod-individual-progression"
+          OPTDIR="$MODROOT/optional/sql/world"
+          DESTSQL="$MODROOT/data/sql/world/base"
+          if [[ -d "$OPTDIR" && -d "$DESTSQL" ]]; then
+            for f in "$OPTDIR"/zz_optional_*.sql; do
+              [[ -f "$f" ]] && cp -f "$f" "$DESTSQL/"
+            done
+            if [[ -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" ]]; then
+              cp -f "$ROOT/sql/ip-supplemental/zzz_ip_healer_spell_weighting.sql" "$DESTSQL/"
+            fi
+          fi
+      - name: Configure & Build with CMake (MSVC x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Root = (Get-Location).Path
+          $AcDir = "$Root\azerothcore-wotlk"
+          $BuildDir = "$AcDir\build"
+          $InstallDir = "$Root\dist\Server"
+
+          New-Item -ItemType Directory -Force -Path $BuildDir, $InstallDir | Out-Null
+
+          cmake -S $AcDir -B $BuildDir `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_INSTALL_PREFIX="$InstallDir" `
+            -DCMAKE_BUILD_TYPE="$env:BUILD_TYPE" `
+            -DBOOST_ROOT="$env:BOOST_ROOT" `
+            -DOPENSSL_ROOT_DIR="$env:OPENSSL_ROOT_DIR" `
+            -DMYSQL_ADD_INCLUDE_PATH="$env:MYSQL_DIR\include" `
+            -DMYSQL_LIBRARY="$env:MYSQL_DIR\lib\libmysql.lib" `
+            -DTOOLS_BUILD=all `
+            -DSCRIPTS=static `
+            -DMODULES=static `
+            -DWITH_WARNINGS=0
+
+          cmake --build $BuildDir --config $env:BUILD_TYPE -j $env:NUMBER_OF_PROCESSORS
+          cmake --install $BuildDir --config $env:BUILD_TYPE
+      - name: Bundle Runtime DLLs, SQL, Configs & Server DBCs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Root = (Get-Location).Path
+          $AcDir = "$Root\azerothcore-wotlk"
+          $InstallDir = "$Root\dist\Server"
+
+          # 1. Benötigte OpenSSL & MySQL DLLs neben worldserver.exe / authserver.exe kopieren
+          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libcrypto-3-x64.dll" -Destination $InstallDir -Force
+          Copy-Item "$env:OPENSSL_ROOT_DIR\bin\libssl-3-x64.dll" -Destination $InstallDir -Force
+          Copy-Item "$env:MYSQL_DIR\lib\libmysql.dll" -Destination $InstallDir -Force
+
+          # 2. Kompletten SQL-Baum (Core + alle Module) mitliefern
+          New-Item -ItemType Directory -Force -Path "$InstallDir\data\sql" | Out-Null
+          Copy-Item "$AcDir\data\sql\*" -Destination "$InstallDir\data\sql" -Recurse -Force
+
+          New-Item -ItemType Directory -Force -Path "$InstallDir\modules" | Out-Null
+          Get-ChildItem "$AcDir\modules" -Directory | ForEach-Object {
+            $ModSql = Join-Path $_.FullName "data\sql"
+            if (Test-Path $ModSql) {
+              $TargetMod = Join-Path "$InstallDir\modules" $_.Name
+              New-Item -ItemType Directory -Force -Path "$TargetMod\data" | Out-Null
+              Copy-Item $ModSql -Destination "$TargetMod\data\sql" -Recurse -Force
+            }
+          }
+
+          # 3. Server-seitige IP DBCs (patch-V + dbc.7z) extrahieren
+          $ModOpt = "$AcDir\modules\mod-individual-progression\optional"
+          $IpDbcOut = "$InstallDir\data\ip-dbc"
+          New-Item -ItemType Directory -Force -Path $IpDbcOut | Out-Null
+
+          if (Test-Path "$ModOpt\patch-V.7z") {
+            7z e -y "-o$IpDbcOut" "$ModOpt\patch-V.7z" "*.dbc" -r | Out-Null
+          }
+          if (Test-Path "$ModOpt\dbc.7z") {
+            7z e -y "-o$IpDbcOut" "$ModOpt\dbc.7z" "*.dbc" -r | Out-Null
+          }
+
+          # 4. Modul-Konfigurationsdateien (.conf.dist -> .conf) instanziieren
+          $EtcDir = "$InstallDir\etc"
+          $ModEtcDir = "$EtcDir\modules"
+          New-Item -ItemType Directory -Force -Path $ModEtcDir | Out-Null
+
+          if (Test-Path "$EtcDir\worldserver.conf.dist") {
+            Copy-Item "$EtcDir\worldserver.conf.dist" "$EtcDir\worldserver.conf" -Force
+          }
+          if (Test-Path "$EtcDir\authserver.conf.dist") {
+            Copy-Item "$EtcDir\authserver.conf.dist" "$EtcDir\authserver.conf" -Force
+          }
+
+          Get-ChildItem "$AcDir\modules\*\conf\*.conf.dist" | ForEach-Object {
+            Copy-Item $_.FullName -Destination $ModEtcDir -Force
+            $ConfName = $_.Name -replace '\.dist$', ''
+            Copy-Item $_.FullName -Destination (Join-Path $ModEtcDir $ConfName) -Force
+          }
+
+          # 5. Chatter Style-Examples für Windows beilegen
+          $ChatterData = "$AcDir\modules\mod-playerbot-chatter\data"
+          if (Test-Path $ChatterData) {
+            New-Item -ItemType Directory -Force -Path "$InstallDir\data\chatter" | Out-Null
+            Copy-Item "$ChatterData\*" -Destination "$InstallDir\data\chatter" -Recurse -Force
+          }
+
+      - name: Build Optional Go Web-Registration (webreg.exe)
+        if: hashFiles('webreg/go.mod') != ''
+        shell: pwsh
+        run: |
+          Push-Location webreg
+          go build -o "$env:GITHUB_WORKSPACE\dist\Server\webreg.exe" .
+          Pop-Location
+
+      - name: Fetch & Bundle Client Addons (client-addons.zip)
+        run: |
+          set -euo pipefail
+          if [[ -f "./fetch-client-addons.sh" ]]; then
+            chmod +x ./fetch-client-addons.sh
+            ./fetch-client-addons.sh || echo "WARN: Some optional client patches skipped on Windows runner"
+            if [[ -f "./client-dist/client-addons.zip" ]]; then
+              cp -f "./client-dist/client-addons.zip" "./dist/client-addons.zip"
+            fi
+          fi
+
+      - name: Create Final Windows Release Archive
+        shell: pwsh
+        run: |
+          $ZipPath = "$env:GITHUB_WORKSPACE\AzerothCore-Playerbots-Windows-x64.zip"
+          Compress-Archive -Path "$env:GITHUB_WORKSPACE\dist\*" -DestinationPath $ZipPath -Force
+
+      - name: Upload Windows Server Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AzerothCore-Playerbots-Windows-x64
+          path: AzerothCore-Playerbots-Windows-x64.zip
+          retention-days: 14

@@ -176,6 +176,33 @@ jobs:
             $Content = $Content -replace '(namespace BlackwingLairHelpers)', "$UndefBlock`r`n`$1"
             Set-Content -Path $File -Value $Content -Encoding UTF8
           }
+
+      - name: Hide Tree of Life Model & Size Change (Real Players Only)
+        shell: pwsh
+        run: |
+          $File = "$env:GITHUB_WORKSPACE\azerothcore-wotlk\src\server\game\Spells\Auras\SpellAuraEffects.cpp"
+          if (-not (Test-Path $File)) {
+            throw "SpellAuraEffects.cpp not found at $File"
+          }
+          $Content = Get-Content $File -Raw
+
+          # 1. Keep normal geared character model for real players (playerbots still shift into trees)
+          if ($Content -notmatch 'if\s*\(\s*modelid\s*>\s*0\s*\)') {
+            throw "Could not find 'if (modelid > 0)' in SpellAuraEffects.cpp!"
+          }
+          $ModelInjection = "if (form == FORM_TREE && target->IsPlayer() && !target->ToPlayer()->IsBot())`r`n        modelid = 0;`r`n`r`n    if (modelid > 0)"
+          $Content = $Content -replace 'if\s*\(\s*modelid\s*>\s*0\s*\)', $ModelInjection
+
+          # 2. Keep normal 100% character height for real players
+          $ScalePattern = '(void AuraEffect::HandleAuraModScale\([^)]+\)\s*const\s*\{)'
+          if ($Content -notmatch $ScalePattern) {
+            throw "Could not find HandleAuraModScale in SpellAuraEffects.cpp!"
+          }
+          $ScaleInjection = "`$1`r`n    if ((GetId() == 33891 || GetId() == 48371) && aurEff->GetTarget()->IsPlayer() && !aurEff->GetTarget()->ToPlayer()->IsBot())`r`n        return;`r`n"
+          $Content = $Content -replace $ScalePattern, $ScaleInjection
+
+          Set-Content -Path $File -Value $Content -Encoding UTF8
+          Write-Host "==> Successfully patched Tree of Life (real players only) in SpellAuraEffects.cpp"
           
       - name: Configure & Build with CMake (MSVC x64)
         shell: pwsh

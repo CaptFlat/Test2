@@ -186,19 +186,19 @@ jobs:
           }
           $Content = Get-Content $File -Raw
 
-          # 1. Keep normal geared character model for real players (playerbots still shift into trees)
+          # 1. Keep normal geared character model for real players (playerbots have no network socket and still turn into trees)
           if ($Content -notmatch 'if\s*\(\s*modelid\s*>\s*0\s*\)') {
             throw "Could not find 'if (modelid > 0)' in SpellAuraEffects.cpp!"
           }
-          $ModelInjection = "if (form == FORM_TREE && target->IsPlayer() && !target->ToPlayer()->IsBot())`r`n        modelid = 0;`r`n`r`n    if (modelid > 0)"
+          $ModelInjection = "if (form == FORM_TREE && target->IsPlayer() && target->ToPlayer()->GetSession() && target->ToPlayer()->GetSession()->GetSocket())`r`n        modelid = 0;`r`n`r`n    if (modelid > 0)"
           $Content = $Content -replace 'if\s*\(\s*modelid\s*>\s*0\s*\)', $ModelInjection
 
-          # 2. Keep normal 100% character height for real players
+          # 2. Keep normal 100% character height for real players (using aurApp->GetTarget())
           $ScalePattern = '(void AuraEffect::HandleAuraModScale\([^)]+\)\s*const\s*\{)'
           if ($Content -notmatch $ScalePattern) {
             throw "Could not find HandleAuraModScale in SpellAuraEffects.cpp!"
           }
-          $ScaleInjection = "`$1`r`n    if ((GetId() == 33891 || GetId() == 48371) && aurEff->GetTarget()->IsPlayer() && !aurEff->GetTarget()->ToPlayer()->IsBot())`r`n        return;`r`n"
+          $ScaleInjection = "`$1`r`n    if ((GetId() == 33891 || GetId() == 48371) && aurApp->GetTarget()->IsPlayer() && aurApp->GetTarget()->ToPlayer()->GetSession() && aurApp->GetTarget()->ToPlayer()->GetSession()->GetSocket())`r`n        return;`r`n"
           $Content = $Content -replace $ScalePattern, $ScaleInjection
 
           Set-Content -Path $File -Value $Content -Encoding UTF8

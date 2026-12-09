@@ -1,7 +1,7 @@
 name: Build WoW Client Patch & Addons
 
 on:
-  workflow_dispatch: # Ermöglicht manuelles Starten über den "Actions"-Tab 
+  workflow_dispatch:
 
 jobs:
   build-client-bundle:
@@ -19,14 +19,13 @@ jobs:
 
       - name: Era-Talents Repository klonen (für patch-V.mpq & EraTalents Addon)
         run: |
-          git clone --depth 1 https://github.com/lathcf/azerothcore-mod-era-talents.git era-talents
+          git clone --depth 1 https://github.com era-talents
 
       - name: Client-Addons herunterladen und zusammenstellen
         working-directory: main-repo
         run: |
           chmod +x fetch-client-addons.sh
           ./fetch-client-addons.sh
-          # Sicherstellen, dass das EraTalents-Addon aus dem separaten Repo enthalten ist
           mkdir -p client-addons/EraTalents
           cp -r ../era-talents/client-addon/EraTalents/* client-addons/EraTalents/
 
